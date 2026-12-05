@@ -1,0 +1,140 @@
+name: Native desktop
+
+on:
+  push:
+    tags:
+      - "v*"
+  pull_request:
+    paths:
+      - ".github/workflows/native-desktop.yml"
+      - "native/**"
+      - "cad/**"
+      - "office/**"
+      - "pdf/**"
+      - "raster/**"
+      - "text/**"
+      - "scripts/package-windows.py"
+      - "tests/native-*"
+      - "tests/windows-memory.ps1"
+      - "验收样本/**"
+      - "LICENSE"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: ${{ matrix.platform }} x64
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux
+            runner: ubuntu-24.04
+          - platform: windows
+            runner: windows-2022
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y binutils libfontconfig1-dev libxkbcommon-x11-0 python3-xlib xauth xvfb
+      - name: Check release tag
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          version=$(python -c 'import tomllib; print(tomllib.load(open("native/Cargo.toml", "rb"))["package"]["version"])')
+          test "$GITHUB_REF_NAME" = "v$version"
+      - name: Build and test the native release
+        run: |
+          rustc --version
+          cargo test --manifest-path native/Cargo.toml --release --locked
+          cargo build --manifest-path native/Cargo.toml --release --locked
+      - name: Package the Linux release
+        if: runner.os == 'Linux'
+        run: python scripts/package-windows.py --platform linux --max-glibc 2.39 --output native/target/delivery
+      - name: Package the Windows release
+        if: runner.os == 'Windows'
+        run: python scripts/package-windows.py --platform windows --output native/target/delivery
+      - name: Launch the Linux portable package
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          pushd native/target/delivery
+          sha256sum -c SHA256SUMS-linux-x64.txt
+          tar -xzf ./*-linux-x64-portable.tar.gz -C "$RUNNER_TEMP"
+          popd
+          xvfb-run -a /usr/bin/python3 tests/native-linux.py "$RUNNER_TEMP/Quireloft"
+      - name: Check the standalone Rust source archive
+        shell: bash
+        run: |
+          archive=(native/target/delivery/*-source.zip)
+          python3 -m zipfile -e "${archive[0]}" "$RUNNER_TEMP/source"
+          manifest=("$RUNNER_TEMP"/source/*/native/Cargo.toml)
+          CARGO_TARGET_DIR="$PWD/native/target" cargo check --release --locked --manifest-path "${manifest[0]}"
+      - name: Launch the Windows portable package
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $delivery = 'native/target/delivery'
+          foreach ($line in Get-Content "$delivery/SHA256SUMS-windows-x64.txt") {
+            $sha256, $file = $line -split '  ', 2
+            if ((Get-FileHash -LiteralPath (Join-Path $delivery $file)).Hash -ne $sha256) {
+              throw "SHA-256 mismatch: $file"
+            }
+          }
+          $zip = Get-ChildItem -LiteralPath $delivery -Filter '*-windows-x64-portable.zip'
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $env:RUNNER_TEMP
+          ./tests/native-windows.ps1 -Package (Join-Path $env:RUNNER_TEMP 'Quireloft')
+      - name: Verify replacement of a closed Windows executable
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./tests/native-update-windows.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: quireloft-native-${{ matrix.platform }}-x64
+          path: native/target/delivery/
+          compression-level: 0
+          if-no-files-found: error
+  publish:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: native
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: delivery
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          linux=delivery/quireloft-native-linux-x64
+          windows=delivery/quireloft-native-windows-x64
+          tag="$GITHUB_REF_NAME"
+          version="${tag#v}"
+          release="Quireloft-$version-native"
+          (cd "$linux" && sha256sum -c SHA256SUMS-linux-x64.txt)
+          (cd "$windows" && sha256sum -c SHA256SUMS-windows-x64.txt)
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft | grep -qx false; then
+            exit 0
+          fi
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --draft
+          fi
+          gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber \
+            "$linux/$release-linux-x64-portable.tar.gz" "$linux/$release-linux-x64-app" \
+            "$linux/$release-source.zip" "$linux/SHA256SUMS-linux-x64.txt" \
+            "$windows/$release-windows-x64-setup.exe" "$windows/$release-windows-x64-portable.zip" \
+            "$windows/$release-windows-x64-app.exe" "$windows/$release-windows-source.zip" \
+            "$windows/SHA256SUMS-windows-x64.txt"
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest

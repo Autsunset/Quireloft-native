@@ -1,0 +1,5 @@
+/交付/
+**/target/
+**/__pycache__/
+.env
+.env.*

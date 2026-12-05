@@ -1,0 +1,40 @@
+[package]
+name = "quireloft-native"
+version = "0.1.16"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+cpui = "0.1.3"
+encoding_rs = "0.8"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"] }
+latex-rust = "=2.1.1"
+mermaid-rs-renderer = { version = "=0.3.1", default-features = false }
+notify = { version = "8.2", default-features = false }
+pulldown-cmark = { version = "0.13", default-features = false }
+quireloft-cad = { path = "../cad" }
+quireloft-office = { path = "../office" }
+quireloft-pdf = { path = "../pdf" }
+quireloft-raster = { path = "../raster" }
+quireloft-text = { path = "../text" }
+resvg = { version = "0.47", default-features = false, features = ["text", "system-fonts", "raster-images"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+semver = "1"
+sha2 = "0.11"
+tempfile = "3"
+
+[dev-dependencies]
+zip = { version = "9.1", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_Xps",
+    "Win32_Foundation",
+    "Win32_UI_Controls_Dialogs",
+] }
+
+[profile.release]
+strip = "debuginfo"

@@ -1,0 +1,26 @@
+[package]
+name = "quireloft-pdf"
+license = "GPL-3.0-or-later"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+hayro = "0.9"
+lopdf = { version = "0.47.0", default-features = false }
+serde_json = "1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ttf-parser = "0.25"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+lopdf = { version = "0.47.0", default-features = false, features = ["wasm_js"] }
+wasm-bindgen = "=0.2.128"
+
+[profile.release]
+lto = true
+opt-level = "s"
+strip = true
